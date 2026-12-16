@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OT Assistant — помощник по охране труда</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --border: #dfe3e8; --text: #1c2530;
+    --muted: #6b7785; --accent: #1f6feb; --accent-dark: #1a5fd0;
+    --ok: #1a7f37; --warn: #9a6700; --err: #b42318; --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 14px 22px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .status { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  .badge {
+    font-size: 12.5px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: #fafbfc; color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge.ok { color: var(--ok); border-color: #b7dfc2; background: #eefbf1; }
+  .badge.warn { color: var(--warn); border-color: #f0d9a8; background: #fdf6e4; }
+  .badge.err { color: var(--err); border-color: #f3c2bd; background: #fdeeec; }
+  main { max-width: 1080px; margin: 0 auto; padding: 22px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+  .tab {
+    padding: 8px 16px; border-radius: var(--radius); border: 1px solid var(--border);
+    background: var(--panel); color: var(--muted); cursor: pointer; font-size: 14px;
+  }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+  .panel + .panel { margin-top: 16px; }
+  textarea {
+    width: 100%; min-height: 88px; resize: vertical; padding: 11px 12px;
+    border: 1px solid var(--border); border-radius: 8px; font: inherit; color: var(--text);
+  }
+  textarea:focus, input:focus, select:focus { outline: 2px solid #cfe0ff; border-color: var(--accent); }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  button {
+    padding: 8px 16px; border-radius: 8px; border: 1px solid var(--accent);
+    background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent-dark); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.ghost { background: none; color: var(--accent); border-color: var(--border); font-weight: 500; }
+  button.ghost:hover:not(:disabled) { background: #f3f7ff; }
+  button.danger { background: none; color: var(--err); border-color: var(--border); font-weight: 500; }
+  button.danger:hover:not(:disabled) { background: #fdeeec; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .answer {
+    margin-top: 18px; padding: 16px; border-left: 3px solid var(--accent);
+    background: #f8fbff; border-radius: 0 8px 8px 0; white-space: pre-wrap; word-wrap: break-word;
+  }
+  .answer.empty { border-left-color: var(--border); background: #fafbfc; color: var(--muted); }
+  h3 { font-size: 13.5px; margin: 20px 0 8px; color: var(--muted); font-weight: 600;
+       text-transform: uppercase; letter-spacing: .03em; }
+  .source {
+    border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; margin-bottom: 8px;
+    background: #fcfcfd;
+  }
+  .source-head { display: flex; gap: 9px; align-items: baseline; flex-wrap: wrap; }
+  .source-num {
+    font-size: 12px; font-weight: 700; color: #fff; background: var(--accent);
+    border-radius: 5px; padding: 1px 7px;
+  }
+  .source-doc { font-weight: 600; }
+  .source-meta { color: var(--muted); font-size: 12.5px; }
+  .source-text { margin-top: 7px; color: #3b4757; font-size: 13.5px; white-space: pre-wrap; }
+  .flags { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  td.path { color: var(--muted); font-size: 12.5px; word-break: break-all; }
+  .error {
+    margin-top: 14px; padding: 12px 14px; border-radius: 8px;
+    background: #fdeeec; border: 1px solid #f3c2bd; color: var(--err); white-space: pre-wrap;
+  }
+  .hidden { display: none !important; }
+  .empty-state { color: var(--muted); padding: 16px 0; }
+  .spin::after { content: " ⏳"; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛡️ OT Assistant</h1>
+  <span class="hint">помощник по охране труда РБ</span>
+  <div class="status" id="status"><span class="badge">проверяю…</span></div>
+</header>
+
+<main>
+  <div class="tabs">
+    <button class="tab active" data-tab="ask">Вопрос по документам</button>
+    <button class="tab" data-tab="docs">Документы</button>
+  </div>
+
+  <section id="tab-ask">
+    <div class="panel">
+      <textarea id="question" placeholder="Например: как часто проводится повторный инструктаж по охране труда?"></textarea>
+      <div class="row">
+        <button id="ask-btn">Спросить</button>
+        <label class="hint">фрагментов:
+          <select id="k">
+            <option value="3">3</option>
+            <option value="5" selected>5</option>
+            <option value="8">8</option>
+          </select>
+        </label>
+        <span class="hint">Ctrl+Enter — отправить</span>
+      </div>
+    </div>
+    <div id="answer-box" class="hidden"></div>
+  </section>
+
+  <section id="tab-docs" class="hidden">
+    <div class="panel">
+      <div class="row" style="margin-top:0">
+        <button id="ingest-btn">Загрузить всё из backend/docs</button>
+        <span class="hint">или выберите файл:</span>
+        <input id="upload-input" type="file" accept=".pdf,.docx,.rtf">
+        <button class="ghost" id="upload-btn" disabled>Загрузить файл</button>
+      </div>
+      <div id="docs-message" class="hint" style="margin-top:10px"></div>
+    </div>
+    <div class="panel">
+      <h3 style="margin-top:0">Загруженные документы</h3>
+      <div id="docs-table"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const WARN_LABELS = {
+  no_documents: "документы не загружены",
+  no_results: "ничего не найдено",
+  no_citations: "ответ без подтверждённых ссылок",
+  low_similarity: "слабое совпадение с источниками",
+  section_mismatch: "модель назвала несуществующий пункт",
+};
+
+const el = (id) => document.getElementById(id);
+
+function badge(text, kind) {
+  const span = document.createElement("span");
+  span.className = "badge" + (kind ? " " + kind : "");
+  span.textContent = text;
+  return span;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const text = await response.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+  if (!response.ok) {
+    const detail = body && body.detail;
+    let message = typeof detail === "string" ? detail : JSON.stringify(detail ?? body);
+    if (detail && detail.message) message = detail.message;
+    if (detail && detail.hint) message += "\nПодсказка: " + detail.hint;
+    throw new Error("HTTP " + response.status + ": " + message);
+  }
+  return body;
+}
+
+function showError(container, error) {
+  container.classList.remove("hidden");
+  const box = document.createElement("div");
+  box.className = "error";
+  box.textContent = error.message || String(error);
+  container.appendChild(box);
+}
+
+async function refreshHealth() {
+  const box = el("status");
+  box.innerHTML = "";
+  try {
+    const health = await api("/health");
+    box.appendChild(badge(health.status === "ok" ? "сервис работает" : "деградация",
+      health.status === "ok" ? "ok" : "warn"));
+    box.appendChild(badge("политика: " + health.policy));
+    for (const provider of health.providers) {
+      const state = !provider.allowed ? "отключён" : provider.healthy ? "готов" : "недоступен";
+      const kind = !provider.allowed ? "" : provider.healthy ? "ok" : "err";
+      box.appendChild(badge(provider.name + " · " + provider.model + " · " + state, kind));
+    }
+  } catch (error) {
+    box.appendChild(badge("сервис недоступен", "err"));
+  }
+}
+
+async function ask() {
+  const question = el("question").value.trim();
+  if (question.length < 3) {
+    el("question").focus();
+    return;
+  }
+  const button = el("ask-btn");
+  const box = el("answer-box");
+  button.disabled = true;
+  button.classList.add("spin");
+  button.textContent = "Думаю";
+  box.className = "";
+  box.innerHTML = "";
+  try {
+    const data = await api("/api/rag/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, k: Number(el("k").value) }),
+    });
+
+    const answer = document.createElement("div");
+    answer.className = "answer" + (data.insufficient ? " empty" : "");
+    answer.textContent = data.answer;
+    box.appendChild(answer);
+
+    if (data.warnings && data.warnings.length) {
+      const flags = document.createElement("div");
+      flags.className = "flags";
+      for (const warning of data.warnings) {
+        flags.appendChild(badge(WARN_LABELS[warning] || warning, "warn"));
+      }
+      box.appendChild(flags);
+    }
+
+    if (data.sources && data.sources.length) {
+      const title = document.createElement("h3");
+      title.textContent = "Источники (" + data.sources.length + ")";
+      box.appendChild(title);
+      for (const source of data.sources) {
+        const card = document.createElement("div");
+        card.className = "source";
+
+        const head = document.createElement("div");
+        head.className = "source-head";
+        const num = document.createElement("span");
+        num.className = "source-num";
+        num.textContent = source.number;
+        const doc = document.createElement("span");
+        doc.className = "source-doc";
+        doc.textContent = source.document;
+        const meta = document.createElement("span");
+        meta.className = "source-meta";
+        meta.textContent = (source.section ? "п. " + source.section + " · " : "") +
+          "совпадение " + source.similarity.toFixed(3);
+        head.append(num, doc, meta);
+
+        const text = document.createElement("div");
+        text.className = "source-text";
+        text.textContent = source.text;
+
+        card.append(head, text);
+        box.appendChild(card);
+      }
+    }
+
+    if (data.provider) {
+      const footer = document.createElement("div");
+      footer.className = "hint";
+      footer.style.marginTop = "10px";
+      footer.textContent = "модель: " + data.provider + "/" + data.model +
+        " · " + (data.latency_ms / 1000).toFixed(1) + " с";
+      box.appendChild(footer);
+    }
+  } catch (error) {
+    showError(box, error);
+  } finally {
+    button.disabled = false;
+    button.classList.remove("spin");
+    button.textContent = "Спросить";
+  }
+}
+
+async function loadDocuments() {
+  const table = el("docs-table");
+  table.innerHTML = "";
+  try {
+    const documents = await api("/api/documents");
+    if (!documents.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "Пока пусто. Положите PDF/DOCX/RTF в backend/docs и нажмите «Загрузить всё».";
+      table.appendChild(empty);
+      return;
+    }
+    const html = document.createElement("table");
+    const header = document.createElement("tr");
+    for (const label of ["#", "Название", "Пунктов", "Файл", ""]) {
+      const th = document.createElement("th");
+      th.textContent = label;
+      header.appendChild(th);
+    }
+    html.appendChild(header);
+    for (const doc of documents) {
+      const row = document.createElement("tr");
+
+      const idCell = document.createElement("td");
+      idCell.textContent = doc.id;
+
+      const titleCell = document.createElement("td");
+      titleCell.textContent = doc.title;
+
+      const chunksCell = document.createElement("td");
+      chunksCell.textContent = doc.chunks;
+
+      const pathCell = document.createElement("td");
+      pathCell.className = "path";
+      pathCell.textContent = doc.path;
+
+      const actionCell = document.createElement("td");
+      const remove = document.createElement("button");
+      remove.className = "danger";
+      remove.textContent = "Удалить";
+      remove.onclick = async () => {
+        if (!confirm("Удалить документ «" + doc.title + "»?")) return;
+        try {
+          await api("/api/documents/" + doc.id, { method: "DELETE" });
+          await loadDocuments();
+        } catch (error) {
+          el("docs-message").textContent = error.message;
+        }
+      };
+      actionCell.appendChild(remove);
+
+      row.append(idCell, titleCell, chunksCell, pathCell, actionCell);
+      html.appendChild(row);
+    }
+    table.appendChild(html);
+  } catch (error) {
+    const box = document.createElement("div");
+    box.className = "error";
+    box.textContent = error.message;
+    table.appendChild(box);
+  }
+}
+
+async function ingestAll() {
+  const button = el("ingest-btn");
+  const message = el("docs-message");
+  button.disabled = true;
+  button.classList.add("spin");
+  message.textContent = "Индексирую… это может занять минуту";
+  try {
+    const data = await api("/api/documents/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const lines = data.results.map((item) => {
+      if (item.error) return "❌ " + item.title + ": " + item.error;
+      if (item.skipped) return "⏭️ " + item.title + ": уже загружен";
+      return "✅ " + item.title + ": " + item.chunks + " фрагментов";
+    });
+    message.textContent = (lines.length ? lines.join("\n") : "Файлов не найдено") +
+      "\nвсего фрагментов в базе: " + data.total_chunks;
+    message.style.whiteSpace = "pre-wrap";
+    await loadDocuments();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.classList.remove("spin");
+  }
+}
+
+async function uploadFile() {
+  const input = el("upload-input");
+  if (!input.files.length) return;
+  const message = el("docs-message");
+  const button = el("upload-btn");
+  button.disabled = true;
+  message.textContent = "Загружаю файл…";
+  try {
+    const form = new FormData();
+    form.append("file", input.files[0]);
+    const data = await api("/api/documents/upload", { method: "POST", body: form });
+    message.textContent = "✅ " + data.title + ": " + data.chunks + " фрагментов";
+    input.value = "";
+    await loadDocuments();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = true;
+  }
+}
+
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.onclick = () => {
+    document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
+    tab.classList.add("active");
+    const target = tab.dataset.tab;
+    el("tab-ask").classList.toggle("hidden", target !== "ask");
+    el("tab-docs").classList.toggle("hidden", target !== "docs");
+    if (target === "docs") loadDocuments();
+  };
+});
+
+el("ask-btn").onclick = ask;
+el("question").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) ask();
+});
+el("ingest-btn").onclick = ingestAll;
+el("upload-input").onchange = () => {
+  el("upload-btn").disabled = !el("upload-input").files.length;
+};
+el("upload-btn").onclick = uploadFile;
+
+refreshHealth();
+loadDocuments();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+server:
+  host: 127.0.0.1
+  port: 8756
+
+storage:
+  # относительные пути считаются от корня проекта
+  data_dir: backend/data
+  db_path: app.db
+  audit_enabled: true
+  qdrant_url: http://127.0.0.1:6333
+  qdrant_collection: ot_chunks
