@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app.services.embeddings import EmbedderError
 from app.services.extract import SUPPORTED, ExtractError
 from app.services.ingest import ingest_directory, ingest_file
-from app.services.llm.base import LLMError
+from app.services.llm.base import LLMError, Message
 from app.services.llm.router import NoProviderAvailable
 
 logger = logging.getLogger(__name__)
@@ -21,10 +21,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
     k: int = Field(default=5, ge=1, le=12)
     category: str | None = None
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=12)
 
 
 class AskSource(BaseModel):
@@ -126,9 +132,20 @@ async def ingest(request: Request, payload: IngestRequest) -> dict[str, Any]:
                 )
             ]
     else:
-        results = await run_in_threadpool(
-            ingest_directory, runtime.docs_dir, runtime.store, embedder, replace=payload.replace
-        )
+        directories = tuple(dict.fromkeys(path for path in runtime.docs_dirs if path.is_dir()))
+        if not directories:
+            directories = (runtime.docs_dir,)
+        results = []
+        for directory in directories:
+            results.extend(
+                await run_in_threadpool(
+                    ingest_directory,
+                    directory,
+                    runtime.store,
+                    embedder,
+                    replace=payload.replace,
+                )
+            )
 
     return {
         "results": [
@@ -190,6 +207,9 @@ async def ask(payload: AskRequest, request: Request) -> AskResponse:
             payload.question,
             limit=payload.k,
             category=payload.category,
+            history=[
+                Message(role=item.role, content=item.content) for item in payload.history
+            ],
         )
     except EmbedderError as exc:
         raise _embedder_error(exc) from exc

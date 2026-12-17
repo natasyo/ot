@@ -86,6 +86,14 @@ def test_identical_path_is_reported(store: RagStore) -> None:
     assert store.find_by_path("/docs/b.pdf") is None
 
 
+def test_find_by_sha256_matches_any_path(store: RagStore) -> None:
+    store.add_document(path="/docs/a.pdf", title="А", sha256="same")
+    store.add_document(path="/docs/b.pdf", title="Б", sha256="other")
+
+    assert store.find_by_sha256("same")["path"] == "/docs/a.pdf"
+    assert store.find_by_sha256("missing") is None
+
+
 def test_fts_syntax_errors_do_not_raise(store: RagStore) -> None:
     store.add_document(path="/docs/a.pdf", title="А", sha256="1")
     store.commit()

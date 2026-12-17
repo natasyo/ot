@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from app.core.config import ConfigError, load_config
+from app.core.config import DEFAULT_APP_CONFIG, DEFAULT_LLM_CONFIG, ConfigError, load_config
+from app.services.llm import build_providers
+from app.services.llm.router import LLMRouter
 
 LLM_TEMPLATE = """
 llm:
@@ -77,6 +79,28 @@ def test_policy_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     llm_file, app_file = write_configs(tmp_path)
 
     assert load_config(llm_file, app_file).llm.policy == "local_only"
+
+
+def test_default_config_keeps_zai_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("", encoding="utf-8")
+    monkeypatch.setenv("OT_ENV_FILE", str(env_file))
+    monkeypatch.delenv("OT_LLM_POLICY", raising=False)
+
+    config = load_config(DEFAULT_LLM_CONFIG, DEFAULT_APP_CONFIG)
+
+    assert config.llm.policy == "local_only"
+    assert set(config.llm.providers) == {"local", "zai"}
+    assert config.llm.providers["zai"].base_url == "https://api.z.ai/api/paas/v4"
+    assert config.llm.providers["zai"].model == "glm-4.7-flash"
+    assert config.llm.providers["zai"].api_key_ref == "zai_api_key"
+    assert config.llm.providers["zai"].json_mode is True
+    assert all(chain == ["local", "zai"] for chain in config.llm.routing.values())
+
+    router = LLMRouter(build_providers(config.llm), config.llm)
+    assert router.resolve_chain("chat") == ["local"]
+    config.llm.policy = "external_preferred"
+    assert router.resolve_chain("chat") == ["zai", "local"]
 
 
 def test_unknown_provider_in_routing_is_rejected(tmp_path: Path) -> None:

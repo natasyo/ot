@@ -1,20 +1,20 @@
 # OT Assistant — инфраструктура
 
-Backend AI-помощника по охране труда (Республика Беларусь). Работает с **локальной**
-моделью (Ollama) и с **внешним** OpenAI-совместимым API через единый слой
-провайдеров. По умолчанию данные не покидают контур компании.
+Backend AI-помощника по охране труда (Республика Беларусь). По умолчанию работает
+только с **локальной** моделью через Ollama; облачные API не настроены и не вызываются.
+Данные остаются на компьютере пользователя.
 
 Полный план и архитектура — [PLAN.md](./PLAN.md).
 
 ## Что уже готово
 
 - FastAPI-приложение с точкой входа `app.asgi:app`.
-- Слой `LLMProvider`: `OllamaProvider`, `OpenAICompatProvider` (OpenAI, OpenRouter,
-  корпоративный шлюз, vLLM, LM Studio), фабрика `build_providers`.
-- `LLMRouter`: политики `local_only` / `hybrid` / `external_preferred`,
+- Слой `LLMProvider` с локальным `OllamaProvider`. `OpenAICompatProvider` доступен
+  как необязательное расширение, но не требуется для запуска.
+- `LLMRouter`: по умолчанию политика `local_only`; дополнительные режимы доступны
+  только при явной настройке внешнего провайдера,
   маршрутизация по задачам (`chat`, `doc_generation`, `test_generation`),
-  автоматический откат, health-check с кэшированием, guard-правила
-  (`block_cloud_for`) для чувствительных запросов.
+  автоматический откат и health-check с кэшированием.
 - **RAG**: загрузка PDF/DOCX/RTF, чанкинг по пунктам, локальные эмбеддинги (ONNX),
   Qdrant для векторного поиска + SQLite FTS5 для BM25, ответы со ссылками на пункты и защита
   от выдуманных ссылок.
@@ -107,10 +107,11 @@ scripts/
 Что умеет:
 
 - **Статус** в шапке: сервис, политика, каждый провайдер (`готов` / `недоступен` / `отключён`).
-- **Вопрос по документам**: ответ + список источников с номером пункта и величиной совпадения;
+- **Чат по документам**: уточняющие вопросы учитывают контекст текущего разговора;
+  каждый ответ содержит источники с номером пункта и величиной совпадения.
   предупреждения (`ответ без подтверждённых ссылок`, `модель назвала несуществующий пункт`)
   показываются бейджами.
-- **Документы**: список загруженных, кнопка «Загрузить всё из backend/docs»,
+- **Документы**: список загруженных, кнопка «Загрузить всё из docs и backend/docs»,
   загрузка файла через выбор файла, удаление документа.
 
 Файл: `backend/app/static/index.html` (монтируется в `main.py` на `/`, после всех API-роутов).
@@ -134,7 +135,7 @@ Qdrant хранит векторы локально в Docker volume `qdrant_dat
 
 ### Загрузка документов
 
-Положите PDF/DOCX/RTF в `backend/docs/` и выполните:
+Положите PDF/DOCX/RTF в `docs/` или `backend/docs/` и выполните:
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8756/api/documents/ingest `
@@ -148,7 +149,9 @@ curl.exe -X POST http://127.0.0.1:8756/api/documents/upload -F "file=@C:\docs\za
 ```
 
 Повторная загрузка того же файла пропускается (сравнение SHA-256); изменённый
-файл перезаписывается (`"replace": true`).
+файл перезаписывается (`"replace": true`). Дубликат с тем же содержимым, но под
+другим именем или в другом каталоге, тоже не загружается — заново индексируется
+только первая копия документа.
 
 ### Вопрос по документам
 
@@ -204,40 +207,60 @@ curl.exe -X POST http://127.0.0.1:8756/api/rag/ask `
 
 ## Конфигурация LLM
 
-`config/llm.yaml`:
+`config/llm.yaml` содержит локальную Ollama и Z.ai GLM-4.7-Flash (бесплатную по текущему
+прайсу за токены); по умолчанию политика
+`local_only` гарантирует, что облачные запросы не выполняются:
 
 ```yaml
 llm:
-  policy: hybrid          # local_only | hybrid | external_preferred
+  policy: local_only
   providers:
-    local:  { type: ollama,        base_url: http://127.0.0.1:11434, model: qwen2.5:3b-instruct }
-    cloud:  { type: openai_compat, base_url: https://api.openai.com/v1, model: gpt-4o-mini,
-              api_key_ref: cloud_openai }
+    local:
+      type: ollama
+      base_url: http://127.0.0.1:11434
+      model: qwen2.5:3b-instruct
+    zai:
+      type: openai_compat
+      base_url: https://api.z.ai/api/paas/v4
+      model: glm-4.7-flash
+      api_key_ref: zai_api_key
+      json_mode: true
   routing:
-    chat:           [local, cloud]   # локальная основная, внешняя резерв
-    doc_generation: [cloud, local]   # качество важнее скорости
-  guards:
-    block_cloud_for: [pii, incidents, internal_docs]
+    default: [local, zai]
+    chat: [local, zai]
+    doc_generation: [local, zai]
+    test_generation: [local, zai]
 ```
 
-Политики:
+Политики (в конфигурации по умолчанию включён `local_only`):
 
 | Режим | Поведение |
 |-------|-----------|
 | `local_only` | внешние провайдеры отключены полностью |
-| `hybrid` | локальная основная, внешняя — резерв или по выбору |
-| `external_preferred` | внешняя основная, локальная — резерв |
+| `hybrid` | локальная основная, внешний провайдер — резерв |
+| `external_preferred` | внешний провайдер основной, локальная — резерв |
 
-Переопределение без правки файла: `OT_LLM_POLICY=local_only`, `OT_CLOUD_BASE_URL`,
-`OT_CLOUD_MODEL`, `OT_LOCAL_MODEL` (см. [.env.example](./.env.example)).
-Файл `.env` в корне проекта загружается автоматически.
+Для использования Z.ai получите **стандартный API key** в [личном кабинете Z.ai](https://z.ai/manage-apikey/apikey-list),
+затем добавьте в `.env`:
 
-**Ключ внешнего API** задаётся как `OT_SECRET_CLOUD_OPENAI` (имя = `OT_SECRET_` +
-`api_key_ref` в верхнем регистре) либо сохраняется в keyring:
-
-```python
-import keyring; keyring.set_password("ot-assistant", "cloud_openai", "sk-...")
+```dotenv
+OT_SECRET_ZAI_API_KEY=ваш-ключ
+OT_LLM_POLICY=external_preferred
 ```
+
+Это использует GLM-4.7-Flash первым, а локальную Ollama — как резерв. Для локального
+приоритета с облачным резервом установите `OT_LLM_POLICY=hybrid`. Можно задать
+`OT_ZAI_MODEL=glm-5.4` или `glm-5`, если выбранная модель доступна и на аккаунте есть
+баланс. Бесплатная цена за токены не обязательно отменяет требование Z.ai иметь
+ресурсный пакет для API-доступа. Не используйте ключ GLM Coding Plan: для него
+требуется отдельный endpoint. `.env` загружается автоматически и не должен попадать в git.
+
+При включении облачной политики вопрос и найденные RAG-фрагменты будут отправляться
+в Z.ai. Не включайте её для конфиденциальных документов, если это запрещено вашей
+политикой обработки данных.
+
+Настройки модели и API описаны в официальном [прайсе Z.ai](https://docs.z.ai/guides/overview/pricing)
+и [Chat Completion API](https://docs.z.ai/api-reference/llm/chat-completion).
 
 ## HTTP API
 

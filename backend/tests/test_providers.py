@@ -171,6 +171,43 @@ async def test_openai_no_store_false_for_third_party_gateway() -> None:
     assert "store" not in captured["payload"]
 
 
+async def test_zai_uses_json_mode_and_glm_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OT_SECRET_ZAI_API_KEY", "zai-test")
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        captured["auth"] = request.headers.get("authorization")
+        captured["url"] = str(request.url)
+        return httpx.Response(
+            200,
+            json={
+                "model": "glm-5.4",
+                "choices": [{"message": {"content": '{"answer":"ok","citations":[1]}'}}],
+            },
+        )
+
+    provider = OpenAICompatProvider(
+        cloud_config(
+            name="zai",
+            base_url="https://api.z.ai/api/paas/v4",
+            model="glm-5.4",
+            api_key_ref="zai_api_key",
+            json_mode=True,
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+    await provider.complete(
+        [Message(role="user", content="вопрос")],
+        json_schema={"type": "object"},
+    )
+
+    assert captured["url"] == "https://api.z.ai/api/paas/v4/chat/completions"
+    assert captured["auth"] == "Bearer zai-test"
+    assert captured["payload"]["model"] == "glm-5.4"
+    assert captured["payload"]["response_format"] == {"type": "json_object"}
+
+
 async def test_openai_error_status_and_health() -> None:
     provider = OpenAICompatProvider(
         cloud_config(),

@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from app.db.rag_store import RagStore
+from app.db.rag_store import Chunk, RagStore
 from app.services.embeddings import Embedder
 from app.services.llm.base import Message
 from app.services.llm.router import LLMRouter
@@ -18,6 +19,10 @@ RRF_K = 60
 MIN_SIMILARITY = 0.70
 MAX_FRAGMENT_CHARS = 800
 MAX_QUERY_TERMS = 12
+# Небольшие документы подтягиваются целиком: иначе приложение/перечень,
+# который не содержит слов запроса, не попадает в выборку.
+MAX_FULL_DOC_CHARS = 16_000
+MAX_FULL_DOC_CHUNKS = 150
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -39,6 +44,15 @@ SYSTEM_PROMPT = """Ты — помощник специалиста по охр�
 4. В тексте ссылайся на фрагменты в квадратных скобках: [1], [2]. Не пиши номера пунктов
    и названия документов — они подставляются автоматически из метаданных.
 5. Не выдумывай номера пунктов и названия документов.
+6. Используй историю только для понимания текущего вопроса; факты подтверждай
+   только фрагментами документов в последнем сообщении.
+7. Если вопрос о конкретном веществе или объекте, проверь его точное упоминание
+   в источниках. Если оно есть, объясни, что именно сказано, и укажи условия
+   применения; не отвечай «информации нет» без объяснения этого упоминания.
+8. Не считай упоминание безусловным разрешением или льготой: сохраняй область
+   действия пункта, условия и исключения.
+9. Если вопрос просит перечислить, а во фрагментах есть перечень или приложение —
+   перечисляй его пункты по порядку и сошли на них в citations.
 
 Ответ верни строго JSON: {"answer": "...", "citations": [1, 2]}"""
 
@@ -121,26 +135,42 @@ class RagService:
         for rank, (chunk_id, _) in enumerate(fts_hits):
             fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank + 1)
 
-        top = sorted(fused.items(), key=lambda item: -item[1])[:limit]
-        chunks = self.store.get_chunks([chunk_id for chunk_id, _ in top])
+        top = [chunk_id for chunk_id, _ in sorted(fused.items(), key=lambda item: -item[1])[:limit]]
+        chunks = self.store.get_chunks(top)
 
-        sources: list[Source] = []
-        for number, (chunk_id, rrf_score) in enumerate(top, start=1):
+        ordered: list[Chunk] = []
+        seen: set[int] = set()
+        for chunk_id in top:
             chunk = chunks.get(chunk_id)
-            if chunk is None:
-                continue
-            sources.append(
-                Source(
-                    number=number,
-                    chunk_id=chunk_id,
-                    document=chunk.doc_title,
-                    section=chunk.section,
-                    text=chunk.text,
-                    similarity=similarities.get(chunk_id, 0.0),
-                    rrf=rrf_score,
-                )
+            if chunk is not None and chunk.id not in seen:
+                seen.add(chunk.id)
+                ordered.append(chunk)
+
+        # Небольшие документы отдаём целиком, чтобы не потерять приложения.
+        doc_ids = list(dict.fromkeys(chunk.doc_id for chunk in ordered))
+        sizes = self.store.document_sizes(doc_ids)
+        full_doc_ids = [
+            doc_id
+            for doc_id, (count, chars) in sizes.items()
+            if count <= MAX_FULL_DOC_CHUNKS and chars <= MAX_FULL_DOC_CHARS
+        ]
+        for chunk in self.store.get_chunks_for_documents(full_doc_ids).values():
+            if chunk.id not in seen:
+                seen.add(chunk.id)
+                ordered.append(chunk)
+
+        return [
+            Source(
+                number=number,
+                chunk_id=chunk.id,
+                document=chunk.doc_title,
+                section=chunk.section,
+                text=chunk.text,
+                similarity=similarities.get(chunk.id, 0.0),
+                rrf=fused.get(chunk.id, 0.0),
             )
-        return sources
+            for number, chunk in enumerate(ordered, start=1)
+        ]
 
     @staticmethod
     def _build_user_message(question: str, sources: list[Source]) -> str:
@@ -208,6 +238,7 @@ class RagService:
         limit: int = 5,
         task: str = "chat",
         category: str | None = None,
+        history: Sequence[Message] = (),
     ) -> RagAnswer:
         if self.store.chunk_count() == 0:
             return RagAnswer(
@@ -216,7 +247,12 @@ class RagService:
                 warnings=["no_documents"],
             )
 
-        sources = self.search(question, limit=limit)
+        recent_history = list(history[-12:])
+        previous_questions = [
+            item.content for item in recent_history if item.role == "user"
+        ][-2:]
+        search_question = " ".join([*previous_questions, question])
+        sources = self.search(search_question, limit=limit)
         if not sources:
             return RagAnswer(
                 answer="В базе документов нет информации по этому вопросу.",
@@ -226,6 +262,7 @@ class RagService:
 
         messages = [
             Message(role="system", content=SYSTEM_PROMPT),
+            *recent_history,
             Message(role="user", content=self._build_user_message(question, sources)),
         ]
 

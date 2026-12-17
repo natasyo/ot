@@ -4,7 +4,7 @@ llm:
   # local_only       — только локальная модель, внешние вызовы полностью отключены
   # hybrid           — локальная основная, внешняя как резерв/по выбору
   # external_preferred — внешняя основная, локальная как резерв
-  policy: hybrid
+  policy: local_only
   health_ttl_s: 30
 
   providers:
@@ -18,23 +18,19 @@ llm:
       max_tokens: 1024
       # num_thread: 4
 
-    cloud:
+    zai:
       type: openai_compat
-      base_url: ${OT_CLOUD_BASE_URL:-https://api.openai.com/v1}
-      model: ${OT_CLOUD_MODEL:-gpt-4o-mini}
-      # Имя секрета: OT_SECRET_CLOUD_OPENAI в окружении или запись в keyring
-      api_key_ref: cloud_openai
-      timeout_s: 60
+      base_url: ${OT_ZAI_BASE_URL:-https://api.z.ai/api/paas/v4}
+      model: ${OT_ZAI_MODEL:-glm-4.7-flash}
+      api_key_ref: zai_api_key
+      timeout_s: 120
       temperature: 0.2
-      max_tokens: 1024
+      max_tokens: 4096
+      json_mode: true
 
-  # Порядок провайдеров по задачам; при отказе — переход к следующему.
+  # Z.ai доступен только при явном переключении политики с local_only.
   routing:
-    default: [local, cloud]
-    chat: [local, cloud]
-    doc_generation: [cloud, local]
-    test_generation: [local, cloud]
-
-  # Категории запросов, которым запрещена отправка во внешний API.
-  guards:
-    block_cloud_for: [pii, incidents, internal_docs]
+    default: [local, zai]
+    chat: [local, zai]
+    doc_generation: [local, zai]
+    test_generation: [local, zai]

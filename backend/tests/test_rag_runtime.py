@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from app.core.config import AppConfig, LLMConfig, ProviderConfig, StorageConfig
+from app.core.config import PROJECT_ROOT, AppConfig, LLMConfig, ProviderConfig, StorageConfig
 from app.services.llm.base import LLMProvider, LLMResult, Usage
 from app.services.rag_runtime import RagRuntime
 
@@ -84,3 +84,4 @@ def test_docs_dir_is_beside_data(tmp_path: Path) -> None:
 
     assert runtime.docs_dir == tmp_path / "docs"
     assert runtime.docs_dir.name == "docs"
+    assert runtime.docs_dirs == (tmp_path / "docs", PROJECT_ROOT / "docs")

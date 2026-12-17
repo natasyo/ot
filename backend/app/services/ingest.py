@@ -67,6 +67,16 @@ def ingest_file(
         store.delete_document(int(existing["id"]))
         logger.info("документ '%s' перезаписан", existing["title"])
 
+    duplicate = store.find_by_sha256(checksum)
+    if duplicate is not None:
+        logger.info("документ '%s' дублирует '%s' — пропущен", file_path.name, duplicate["title"])
+        return IngestResult(
+            path=resolved,
+            title=duplicate["title"],
+            doc_id=int(duplicate["id"]),
+            skipped=True,
+        )
+
     try:
         text, pages = extract(file_path)
     except ExtractError as exc:

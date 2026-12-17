@@ -11,7 +11,7 @@ import os
 import threading
 from pathlib import Path
 
-from app.core.config import AppConfig
+from app.core.config import PROJECT_ROOT, AppConfig
 from app.db.rag_store import RagStore
 from app.services.embeddings import Embedder
 from app.services.llm.router import LLMRouter
@@ -34,6 +34,10 @@ class RagRuntime:
     @property
     def docs_dir(self) -> Path:
         return self.config.storage.data_dir.parent / "docs"
+
+    @property
+    def docs_dirs(self) -> tuple[Path, Path]:
+        return self.docs_dir, PROJECT_ROOT / "docs"
 
     @property
     def store(self) -> RagStore:

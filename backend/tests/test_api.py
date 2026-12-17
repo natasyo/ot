@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -175,3 +176,44 @@ async def test_task_routing_defaults(task: str) -> None:
 
     router = LLMRouter({"local": FakeProvider()}, config)
     assert router.resolve_chain(task) == ["local"]
+
+
+async def test_ingest_defaults_to_both_docs_directories(monkeypatch, tmp_path: Path) -> None:
+    from app.api import rag_routes
+
+    backend_docs = tmp_path / "backend-docs"
+    project_docs = tmp_path / "project-docs"
+    backend_docs.mkdir()
+    project_docs.mkdir()
+    ingested: list[Path] = []
+
+    def fake_ingest_directory(directory, store, embedder, *, replace=False):
+        ingested.append(directory)
+        return []
+
+    monkeypatch.setattr(rag_routes, "ingest_directory", fake_ingest_directory)
+    rag = SimpleNamespace(
+        docs_dir=backend_docs,
+        docs_dirs=(backend_docs, project_docs),
+        embedder=object(),
+        store=SimpleNamespace(chunk_count=lambda: 0),
+    )
+    config = AppConfig(
+        llm=LLMConfig(
+            policy="hybrid",
+            routing={"chat": ["local"]},
+            providers={
+                "local": ProviderConfig("local", "ollama", "http://127.0.0.1:11434", "fake")
+            },
+        ),
+        storage=StorageConfig(
+            data_dir=Path("unused"), db_path=Path("unused.db"), audit_enabled=False
+        ),
+    )
+    app = create_app(config=config, providers={"local": FakeProvider()}, rag=rag)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/api/documents/ingest", json={})
+
+    assert response.status_code == 200
+    assert ingested == [backend_docs, project_docs]

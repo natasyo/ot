@@ -57,6 +57,7 @@ class ProviderConfig:
     num_thread: int | None = None
     is_remote: bool | None = None
     send_store_false: bool | None = None
+    json_mode: bool = False
 
 
 @dataclass(slots=True)
@@ -125,6 +126,7 @@ def _parse_llm(raw: dict[str, Any]) -> LLMConfig:
             num_thread=item.get("num_thread"),
             is_remote=item.get("is_remote"),
             send_store_false=item.get("send_store_false"),
+            json_mode=bool(item.get("json_mode", False)),
         )
 
     policy = str(llm_raw.get("policy", "hybrid"))

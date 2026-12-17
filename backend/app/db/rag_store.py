@@ -170,6 +170,13 @@ class RagStore:
                 "SELECT * FROM documents WHERE path = ?", (path,)
             ).fetchone()
 
+    def find_by_sha256(self, sha256: str) -> sqlite3.Row | None:
+        """Находит уже загруженный документ с тем же содержимым (любой путь)."""
+        with self._lock:
+            return self._conn.execute(
+                "SELECT * FROM documents WHERE sha256 = ? ORDER BY id LIMIT 1", (sha256,)
+            ).fetchone()
+
     def add_document(
         self,
         *,
@@ -340,6 +347,47 @@ class RagStore:
                 WHERE c.id IN ({placeholders})
                 """,
                 ids,
+            ).fetchall()
+        return {
+            int(row["id"]): Chunk(
+                id=int(row["id"]),
+                doc_id=int(row["doc_id"]),
+                doc_title=row["title"],
+                section=row["section"],
+                text=row["text"],
+            )
+            for row in rows
+        }
+
+    def document_sizes(self, doc_ids: list[int]) -> dict[int, tuple[int, int]]:
+        """doc_id → (число фрагментов, суммарная длина текста)."""
+        if not doc_ids:
+            return {}
+        placeholders = ",".join("?" * len(doc_ids))
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT doc_id, COUNT(*) AS chunks, COALESCE(SUM(length(text)), 0) AS chars
+                FROM chunks WHERE doc_id IN ({placeholders}) GROUP BY doc_id
+                """,
+                doc_ids,
+            ).fetchall()
+        return {int(row["doc_id"]): (int(row["chunks"]), int(row["chars"])) for row in rows}
+
+    def get_chunks_for_documents(self, doc_ids: list[int]) -> dict[int, Chunk]:
+        """Все фрагменты указанных документов в порядке (doc_id, ord)."""
+        if not doc_ids:
+            return {}
+        placeholders = ",".join("?" * len(doc_ids))
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT c.id, c.doc_id, c.section, c.text, d.title
+                FROM chunks c JOIN documents d ON d.id = c.doc_id
+                WHERE c.doc_id IN ({placeholders})
+                ORDER BY c.doc_id, c.ord
+                """,
+                doc_ids,
             ).fetchall()
         return {
             int(row["id"]): Chunk(

@@ -49,6 +49,7 @@ class OpenAICompatProvider(LLMProvider):
         self.is_remote = cfg.is_remote if cfg.is_remote is not None else True
         self._api_key_ref = cfg.api_key_ref
         self._send_store_false = _wants_store_false(cfg)
+        self._json_mode = cfg.json_mode
         self._transport = transport
 
     def _client(self) -> httpx.AsyncClient:
@@ -75,10 +76,13 @@ class OpenAICompatProvider(LLMProvider):
         if self._send_store_false:
             payload["store"] = False
         if json_schema is not None:
-            payload["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": "response", "schema": json_schema, "strict": True},
-            }
+            if self._json_mode:
+                payload["response_format"] = {"type": "json_object"}
+            else:
+                payload["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "response", "schema": json_schema, "strict": True},
+                }
 
         url = f"{self.base_url}/chat/completions"
         started = time.perf_counter()

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from app.db.rag_store import RagStore
-from app.services.llm.base import LLMResult, Usage
+from app.services.llm.base import LLMResult, Message, Usage
 from app.services.rag import RagService
 
 
@@ -15,8 +15,11 @@ class FakeEmbedder:
 
     def __init__(self) -> None:
         self.dim = 3
+        self.queries: list[str] = []
 
     def encode(self, texts: list[str], *, kind: str = "passage") -> np.ndarray:
+        if kind == "query":
+            self.queries.extend(texts)
         rows = []
         for text in texts:
             lowered = text.lower()
@@ -90,6 +93,25 @@ async def test_answer_uses_valid_citation(store: RagStore) -> None:
     assert len(router.calls) == 1
 
 
+async def test_follow_up_uses_recent_history_for_search_and_answer(store: RagStore) -> None:
+    embedder = FakeEmbedder()
+    router = FakeRouter(['{"answer": "Раз в шесть месяцев.", "citations": [1]}'])
+    service = RagService(store, embedder, router)
+    history = [
+        Message(role="user", content="Как часто проводится повторный инструктаж?"),
+        Message(role="assistant", content="Раз в шесть месяцев."),
+    ]
+
+    await service.ask("А где это указано?", history=history)
+
+    assert embedder.queries == [
+        "Как часто проводится повторный инструктаж? А где это указано?"
+    ]
+    assert router.calls[0][1:3] == history
+    assert router.calls[0][-1].role == "user"
+    assert "Вопрос: А где это указано?" in router.calls[0][-1].content
+
+
 async def test_invalid_citation_triggers_one_retry(store: RagStore) -> None:
     router = FakeRouter(
         [
@@ -151,6 +173,34 @@ def test_search_ranks_relevant_chunk_first(store: RagStore) -> None:
     assert sources[0].section == "3"
     assert sources[0].similarity == pytest.approx(1.0)
     assert [item.number for item in sources] == [1, 2]
+
+
+def test_search_includes_whole_small_document(tmp_path: Path) -> None:
+    store = RagStore(tmp_path / "rag.db")
+    try:
+        doc_id = store.add_document(path="/docs/milk.rtf", title="О молоке", sha256="x")
+        embedder = FakeEmbedder()
+        texts = [
+            "установить перечень вредных веществ при работе с которыми положено молоко",
+            "бутан изобутан пентан",
+            "бензол толуол ксилол",
+        ]
+        for ordinal, text in enumerate(texts):
+            store.add_chunk(
+                doc_id=doc_id,
+                ordinal=ordinal,
+                section=str(ordinal),
+                text=text,
+                embedding=embedder.encode([text])[0],
+            )
+        store.commit()
+
+        service = RagService(store, embedder, FakeRouter([]))
+        sources = service.search("при работе с какими веществами положено молоко", limit=1)
+
+        assert [item.section for item in sources] == ["0", "1", "2"]
+    finally:
+        store.close()
 
 
 async def test_inline_reference_is_rendered_from_metadata(store: RagStore) -> None:
